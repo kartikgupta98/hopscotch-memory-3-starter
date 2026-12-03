@@ -1,17 +1,30 @@
-# Stand-in for Hopscotch's customer and catalogue databases.
-# In a client project these are API calls. The memory code does not care either way.
+"""Sample customers and the winter sale catalogue.
 
+This module stands in for Hopscotch's customer and catalogue databases. In a
+client project these would be API calls; the memory code does not depend on
+where the data comes from.
+"""
+
+# ---------------------------------------------------------------------------
+# Customers
+# ---------------------------------------------------------------------------
+# Maps a sign-in email to the customer's stable user ID and display name.
+# The user ID, not the email or the token, is what every Redis key is built on.
 USERS = {
     "asha@example.com": {"user_id": "user_42", "name": "Asha"},
     "ravi@example.com": {"user_id": "user_57", "name": "Ravi"},
     "meera@example.com": {"user_id": "user_63", "name": "Meera"},
 }
 
-# Parents for surge.py, which simulates many shoppers at once.
+# Twenty extra parents for surge.py, which simulates many shoppers at once.
+# parent01@example.com maps to user_101, parent02 to user_102, and so on.
 for i in range(1, 21):
     USERS[f"parent{i:02d}@example.com"] = {"user_id": f"user_{100 + i}", "name": f"Parent {i:02d}"}
 
-# Winter sale catalogue. Prices are sale prices in INR.
+# ---------------------------------------------------------------------------
+# Catalogue
+# ---------------------------------------------------------------------------
+# Winter sale products. Prices are sale prices in INR.
 PRODUCTS = [
     {"sku": "JK-101", "name": "Quilted puffer jacket, mustard", "category": "jacket", "sizes": ["3-4Y", "4-5Y", "5-6Y", "6-7Y"], "price": 1499},
     {"sku": "JK-102", "name": "Fleece-lined hooded jacket, navy", "category": "jacket", "sizes": ["5-6Y", "6-7Y", "7-8Y"], "price": 1299},
@@ -27,4 +40,5 @@ PRODUCTS = [
     {"sku": "FW-502", "name": "Waterproof snow boots", "category": "footwear", "sizes": ["UK 10", "UK 11", "UK 12", "UK 13"], "price": 1899},
 ]
 
+# Index of the catalogue by SKU, for constant-time lookups in the cart tools.
 PRODUCTS_BY_SKU = {p["sku"]: p for p in PRODUCTS}
