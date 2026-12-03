@@ -21,7 +21,7 @@ def shop(n: int) -> dict:
     login = requests.post(first + "/login", json={"email": email}, timeout=30).json()
     headers = {"Authorization": f"Bearer {login['token']}"}
 
-    message = f"My child wears {size}. Add the thermal set TH-301 in that size."
+    message = f"My child wears {size} and my budget is 1,000. Add the thermal set TH-301 in that size."
     requests.post(first + "/chat", headers=headers, timeout=90,
                   json={"thread_id": login["thread_id"], "message": message})
     reply = requests.post(second + "/chat", headers=headers, timeout=90,
