@@ -26,6 +26,7 @@ def make_checkpointer():
         redis_url=CHECKPOINT_REDIS_URL,
         # Expire idle threads by themselves, like Memory 2's 7-day rule.
         # The unit is MINUTES. refresh_on_read restarts the clock whenever a thread is used.
+        ttl={"default_ttl": CHECKPOINT_TTL_MINUTES, "refresh_on_read": True},
     )
     # Creates the search indexes the saver needs. Safe to call on every start.
     saver.setup()
