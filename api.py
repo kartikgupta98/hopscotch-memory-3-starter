@@ -5,9 +5,10 @@ Run several copies on different ports to simulate a load-balanced deployment:
     python api.py 8001
     python api.py 8002
 
-Every copy is stateless. Tokens, chats, chat lists and carts all live in
-Redis, so any copy can answer any request. Each response includes
-``served_by`` so the demo can show which copy answered.
+Every copy is stateless. Tokens, chat lists and carts live in Redis (Upstash),
+and since Memory 3 each chat's state is saved by the graph's checkpointer
+(``RedisSaver`` on a Redis 8 database). Any copy can answer any request. Each
+response includes ``served_by`` so the demo can show which copy answered.
 
 Endpoints:
     POST /login               Sign in and open the most recent chat.
@@ -18,25 +19,19 @@ Endpoints:
     GET  /health              Report that this copy is up.
 """
 
-import json
 import os
 import sys
 import uuid
 
 import uvicorn
 from fastapi import FastAPI, Header, HTTPException
+from langchain_core.messages import HumanMessage
 from pydantic import BaseModel
 
 from assistant.auth import login, resolve_token
-from assistant.config import WINDOW, redis_client
+from assistant.config import CHECKPOINT_TTL_MINUTES, redis_client
 from assistant.graph import graph
-from assistant.memory import (
-    history_key,
-    list_threads,
-    load_history,
-    threads_key,
-    touch_thread,
-)
+from assistant.memory import list_threads, threads_key, touch_thread
 from assistant.tools import cart_key, view_cart
 
 app = FastAPI(title="Hopscotch Shopping Assistant")
@@ -84,6 +79,33 @@ def user_from_header(authorization: str) -> str:
     return user_id
 
 
+def check_thread(user_id: str, thread_id: str) -> None:
+    """Stop the request unless the chat is in this user's chat list.
+
+    The checkpointer finds a chat by its thread ID alone; the user ID is not part
+    of that lookup. So the API checks that the chat belongs to the user first.
+
+    Raises:
+        HTTPException: 404 if the chat is not in this user's chat list.
+    """
+    if redis_client.zscore(threads_key(user_id), thread_id) is None:
+        raise HTTPException(status_code=404, detail="No such chat.")
+
+
+def thread_config(user_id: str, thread_id: str) -> dict:
+    """Build the run config the graph and its checkpointer use for one chat.
+
+    ``thread_id`` tells the checkpointer which saved thread to load and update.
+    ``user_id`` comes from the token and is read by the cart tools.
+    """
+    return {"configurable": {"thread_id": thread_id, "user_id": user_id}}
+
+
+def saved_messages(user_id: str, thread_id: str) -> list:
+    """All messages the checkpointer holds for this chat, oldest first (empty for a new chat)."""
+    return graph.get_state(thread_config(user_id, thread_id)).values.get("messages", [])
+
+
 def new_thread(user_id: str) -> str:
     """Create a new, empty chat for a user and add it to their chat list.
 
@@ -127,9 +149,9 @@ def list_threads_route(authorization: str = Header(default="")):
     user_id = user_from_header(authorization)
     chats = []
     for thread_id in list_threads(user_id):
-        # The history list is newest first, so index -1 is the chat's first question.
-        first = redis_client.lindex(history_key(user_id, thread_id), -1)
-        title = json.loads(first)["data"]["content"][:40] if first else "New chat"
+        # The chat's title is its first question, read from the checkpointer's saved state.
+        first = next((m for m in saved_messages(user_id, thread_id) if m.type == "human"), None)
+        title = first.content[:40] if first else "New chat"
         chats.append({"thread_id": thread_id, "title": title})
     return {"threads": chats, "served_by": INSTANCE}
 
@@ -138,9 +160,11 @@ def list_threads_route(authorization: str = Header(default="")):
 def chat_route(body: ChatRequest, authorization: str = Header(default="")):
     """Run one turn of the assistant and return its answer."""
     user_id = user_from_header(authorization)
+    check_thread(user_id, body.thread_id)
     # The user ID comes from the token and is passed to the graph and the tools through the config.
-    config = {"configurable": {"user_id": user_id, "thread_id": body.thread_id}}
-    result = graph.invoke({"question": body.message}, config=config)
+    # Only the new question is sent: the checkpointer loads the rest of the thread.
+    config = thread_config(user_id, body.thread_id)
+    result = graph.invoke({"messages": [HumanMessage(body.message)]}, config)
     # Move this chat to the top of the user's chat list.
     touch_thread(user_id, body.thread_id)
     return {"answer": result["messages"][-1].content, "served_by": INSTANCE}
@@ -148,21 +172,24 @@ def chat_route(body: ChatRequest, authorization: str = Header(default="")):
 
 @app.get("/history/{thread_id}")
 def history_route(thread_id: str, authorization: str = Header(default="")):
-    """Everything the demo screen shows: the chat, the cart and what Redis holds."""
+    """Everything the demo screen shows: the chat, the cart and what the checkpointer holds."""
     user_id = user_from_header(authorization)
-    # A large window so the screen shows the whole chat, not just what the model sees.
-    messages = load_history(user_id, thread_id, window=200)
-    key = history_key(user_id, thread_id)
+    check_thread(user_id, thread_id)
+    config = thread_config(user_id, thread_id)
+    saved = saved_messages(user_id, thread_id)
     cart = view_cart.invoke({}, config={"configurable": {"user_id": user_id}})
     return {
-        "messages": [{"role": m.type, "content": m.content} for m in messages],
+        # The screen shows questions and answers only; tool calls stay in the saved state.
+        "messages": [{"role": m.type, "content": m.content} for m in saved if m.type in ("human", "ai") and m.content],
         "cart": cart,
-        # The keys and counts shown in the demo's "Inside Redis" panel.
-        "redis": {
+        # What the "Inside memory" panel shows.
+        "memory": {
             "user_id": user_id,
-            "history_key": key,
-            "stored": redis_client.llen(key),
-            "window": WINDOW,
+            "thread_id": thread_id,
+            "ttl_minutes": CHECKPOINT_TTL_MINUTES,
+            "saved": len(saved),
+            "tool_messages": sum(m.type == "tool" for m in saved),
+            "checkpoints": sum(1 for _ in graph.get_state_history(config)),
             "threads_key": threads_key(user_id),
             "threads": redis_client.zcard(threads_key(user_id)),
             "cart_key": cart_key(user_id),

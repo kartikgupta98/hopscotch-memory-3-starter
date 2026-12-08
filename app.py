@@ -3,8 +3,8 @@
 # Run with: streamlit run app.py (after starting the copies on ports 8001 and 8002).
 # Learners do not write this file.
 #
-# The browser keeps only the token and the open thread ID. Chats, chat lists
-# and the cart all live in Redis, behind the backend copies. Requests are spread
+# The browser keeps only the token and the open thread ID. Chat lists and the
+# cart live in Redis, and each chat's state is saved by the graph's checkpointer. Requests are spread
 # across the copies the way a load balancer would spread them.
 #
 # Note: header comments use "#" rather than a docstring, because Streamlit can
@@ -166,16 +166,17 @@ with info_col:
         for base in COPIES:
             st.markdown(f"{':green-badge[up]' if is_up(base) else ':red-badge[down]'} `{base}`")
 
-    # The Redis keys behind this screen, and how much of the chat the model sees.
+    # What the checkpointer holds for this chat, and the Redis keys that Memory 2 still uses.
     with st.container(border=True):
-        redis = screen["redis"]
-        st.markdown("**Inside Redis**")
+        mem = screen["memory"]
+        st.markdown("**Inside memory**")
         a, b, c = st.columns(3)
-        a.metric("Stored", redis["stored"], help="Messages of this chat in Redis.")
-        b.metric("Sent", min(redis["stored"], redis["window"]), help="Messages sent to the model (the window).")
-        c.metric("Chats", redis["threads"], help="Chats this user has.")
-        st.markdown(f"Token `{st.session_state.token[:8]}...` belongs to `{redis['user_id']}`")
-        st.markdown(f"History `{redis['history_key']}`")
-        st.markdown(f"Chat list `{redis['threads_key']}`")
-        st.markdown(f"Cart `{redis['cart_key']}`")
+        a.metric("Saved", mem["saved"], help="Messages the checkpointer holds for this chat, tool messages included.")
+        b.metric("Checkpoints", mem["checkpoints"], help="Snapshots saved for this chat, one per graph step.")
+        c.metric("Chats", mem["threads"], help="Chats this user has.")
+        st.markdown(f"Thread `{mem['thread_id']}`, "
+                    f"{mem['tool_messages']} tool messages saved, idle threads expire after {mem['ttl_minutes']} min")
+        st.markdown(f"Token `{st.session_state.token[:8]}...` belongs to `{mem['user_id']}`")
+        st.markdown(f"Chat list `{mem['threads_key']}`")
+        st.markdown(f"Cart `{mem['cart_key']}`")
         st.caption(f"This screen was loaded from {screen['served_by']}.")

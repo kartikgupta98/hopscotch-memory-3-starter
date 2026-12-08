@@ -20,7 +20,7 @@ if __name__ == "__main__":
     r = redis.Redis.from_url(os.environ["CHECKPOINT_REDIS_URL"], decode_responses=True)
     keys = sorted(r.scan_iter(match=f"*{thread_id}*", count=500))
     if not keys:
-        raise SystemExit("No keys found for this thread. Is CHECKPOINTER=redis, and was the thread used?")
+        raise SystemExit("No keys found for this thread. Is CHECKPOINT_REDIS_URL set, and was the thread used?")
     for key in keys[:15]:
         print(f"{r.ttl(key):>8} s  {key}")
     if len(keys) > 15:

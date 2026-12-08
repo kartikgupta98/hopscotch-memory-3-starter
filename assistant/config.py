@@ -59,14 +59,10 @@ WINDOW = 20                          # Messages sent to the model each turn (kee
 # ---------------------------------------------------------------------------
 # Checkpointer (Memory 3)
 # ---------------------------------------------------------------------------
-# Which checkpointer the graph uses: "redis" (RedisSaver, the default) or
-# "memory" (InMemorySaver, kept in this process's RAM).
-CHECKPOINTER = os.getenv("CHECKPOINTER", "redis").strip().lower()
-
 # The Redis 8 database for checkpoints (Redis Cloud free plan). Upstash cannot
 # be used here: the checkpointer needs RedisJSON and RediSearch.
 CHECKPOINT_REDIS_URL = os.getenv("CHECKPOINT_REDIS_URL")
-if CHECKPOINTER == "redis" and not CHECKPOINT_REDIS_URL:
+if not CHECKPOINT_REDIS_URL:
     raise SystemExit("CHECKPOINT_REDIS_URL is missing: add your Redis Cloud URL to .env (see MEMORY3.md).")
 
 # How long an idle thread is kept, in MINUTES (the checkpointer's unit).
