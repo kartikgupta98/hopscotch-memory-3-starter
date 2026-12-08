@@ -54,7 +54,6 @@ redis_client = Redis.from_url(REDIS_URL, decode_responses=True)
 TOKEN_TTL_SECONDS = 60 * 60          # A sign-in lasts one hour.
 CHAT_TTL_SECONDS = 7 * 24 * 60 * 60  # A chat nobody touches for 7 days is deleted.
 CART_TTL_SECONDS = 7 * 24 * 60 * 60  # A cart nobody touches for 7 days is deleted.
-WINDOW = 20                          # Messages sent to the model each turn (keep it even).
 
 # ---------------------------------------------------------------------------
 # Checkpointer (Memory 3)

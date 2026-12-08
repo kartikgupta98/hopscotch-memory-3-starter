@@ -1,78 +1,19 @@
-"""Conversation memory and the list of chats, stored in Redis (session step 2).
+"""The list of a user's chats, stored in Redis (Memory 2, kept in Memory 3).
 
-Two kinds of memory live here:
+Memory 2 kept two kinds of memory here: each chat's messages (a Redis list) and
+each user's list of chats (a Redis sorted set). From Memory 3 the checkpointer
+saves the messages, so only the chat list remains in this file:
 
-1. Chat history: each chat's messages, kept as a Redis list with the newest
-   message first. Only the latest ``WINDOW`` messages are sent to the model.
-   Key: ``hopscotch:chat:{user_id}:{thread_id}:messages`` (list).
-2. Chat list: each user's chats, kept as a Redis sorted set scored by the time
-   of the last message, so the most recent chat comes first.
-   Key: ``hopscotch:user:{user_id}:threads`` (sorted set).
+- Chat list: each user's chats, kept as a Redis sorted set scored by the time
+  of the last message, so the most recent chat comes first.
+  Key: ``hopscotch:user:{user_id}:threads`` (sorted set).
 
-Both keys expire after ``CHAT_TTL_SECONDS`` without activity.
+The key expires after ``CHAT_TTL_SECONDS`` without activity.
 """
 
-import json
 import time
 
-from langchain_core.messages import (
-    AIMessage,
-    HumanMessage,
-    message_to_dict,
-    messages_from_dict,
-)
-
-from assistant.config import CHAT_TTL_SECONDS, WINDOW, redis_client
-
-
-# ---------------------------------------------------------------------------
-# Chat history (Redis list)
-# ---------------------------------------------------------------------------
-def history_key(user_id: str, thread_id: str) -> str:
-    """Build the Redis key that holds one chat's messages.
-
-    Args:
-        user_id: The signed-in user's ID, taken from the token.
-        thread_id: The chat's ID.
-
-    Returns:
-        The key ``hopscotch:chat:{user_id}:{thread_id}:messages``.
-    """
-    # user_id comes from the token, never from the request, so nobody can read another user's chat.
-    return f"hopscotch:chat:{user_id}:{thread_id}:messages"
-
-
-def save_messages(user_id: str, thread_id: str, messages: list) -> None:
-    """Append one turn (the question and the answer) to a chat's history.
-
-    Args:
-        user_id: The signed-in user's ID.
-        thread_id: The chat's ID.
-        messages: The messages of this turn, oldest first, as LangChain messages.
-    """
-    key = history_key(user_id, thread_id)
-    # Serialise each message to JSON so its type (human or ai) survives the round trip.
-    as_json = [json.dumps(message_to_dict(m)) for m in messages]
-    redis_client.lpush(key, *as_json)  # One round trip; the newest message ends up at position 0.
-    redis_client.expire(key, CHAT_TTL_SECONDS)  # Every new turn resets the 7-day clock.
-
-
-def load_history(user_id: str, thread_id: str, window: int = WINDOW) -> list:
-    """Load the latest messages of a chat, ready to send to the model.
-
-    Args:
-        user_id: The signed-in user's ID.
-        thread_id: The chat's ID.
-        window: The maximum number of messages to return.
-
-    Returns:
-        Up to ``window`` LangChain messages, oldest first. An unknown chat
-        returns an empty list.
-    """
-    key = history_key(user_id, thread_id)
-    stored = redis_client.lrange(key, 0, window - 1)  # The latest `window` messages, newest first.
-    stored.reverse()  # The model must read the conversation in order, oldest first.
-    return messages_from_dict([json.loads(s) for s in stored])
+from assistant.config import CHAT_TTL_SECONDS, redis_client
 
 
 # ---------------------------------------------------------------------------
@@ -121,27 +62,12 @@ def list_threads(user_id: str) -> list[str]:
 
 # ---------------------------------------------------------------------------
 # Self-test: python -m assistant.memory
-# Expected: four messages in order, a window of two, an empty list for another
-# user with the same thread ID, and two chats that swap places.
+# Expected: two chats that swap places when the older one gets a new message.
 # ---------------------------------------------------------------------------
 if __name__ == "__main__":
-    # Save two turns to one chat.
-    save_messages("user_42", "thread_test", [HumanMessage("My son wears 5-6Y."), AIMessage("Noted: size 5-6Y.")])
-    save_messages("user_42", "thread_test", [HumanMessage("Show me jackets."), AIMessage("1. JK-102 ...")])
-
-    # Read them back in order, then only the latest two, then as a different user.
-    for message in load_history("user_42", "thread_test"):
-        print(f"{message.type}: {message.content}")
-
-    print("window of 2:", [m.content for m in load_history("user_42", "thread_test", window=2)])
-    print("other user, same thread id:", load_history("user_57", "thread_test"))
-
-    # Two chats: the one touched last comes first.
-    touch_thread("user_42", "thread_test")
-    touch_thread("user_42", "thread_new")
-    print("chats, most recent first:", list_threads("user_42"))
-    touch_thread("user_42", "thread_test")  # A new message in the older chat moves it to the top.
-    print("after a message in thread_test:", list_threads("user_42"))
-
-    # Remove the test data so the next run starts clean.
-    redis_client.delete(history_key("user_42", "thread_test"), threads_key("user_42"))
+    touch_thread("user_test", "thread_old")
+    touch_thread("user_test", "thread_new")
+    print("chats, most recent first:", list_threads("user_test"))
+    touch_thread("user_test", "thread_old")  # A new message in the older chat moves it to the top.
+    print("after a message in thread_old:", list_threads("user_test"))
+    redis_client.delete(threads_key("user_test"))  # Remove the test data so the next run starts clean.
