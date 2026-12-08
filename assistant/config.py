@@ -1,8 +1,8 @@
 """Shared configuration for every running copy of the assistant.
 
 This module loads the environment from ``.env``, creates the language model and
-the single Redis connection pool, and defines the expiry times and the history
-window. Every other module imports these objects from here, so each copy of the
+the single Redis connection pool, and defines the expiry times and the
+checkpointer settings. Every other module imports these objects from here, so each copy of the
 app opens exactly one Redis pool and one model client when it starts.
 """
 
@@ -55,3 +55,20 @@ TOKEN_TTL_SECONDS = 60 * 60          # A sign-in lasts one hour.
 CHAT_TTL_SECONDS = 7 * 24 * 60 * 60  # A chat nobody touches for 7 days is deleted.
 CART_TTL_SECONDS = 7 * 24 * 60 * 60  # A cart nobody touches for 7 days is deleted.
 WINDOW = 20                          # Messages sent to the model each turn (keep it even).
+
+# ---------------------------------------------------------------------------
+# Checkpointer (Memory 3)
+# ---------------------------------------------------------------------------
+# Which checkpointer the graph uses: "redis" (RedisSaver, the default) or
+# "memory" (InMemorySaver, kept in this process's RAM).
+CHECKPOINTER = os.getenv("CHECKPOINTER", "redis").strip().lower()
+
+# The Redis 8 database for checkpoints (Redis Cloud free plan). Upstash cannot
+# be used here: the checkpointer needs RedisJSON and RediSearch.
+CHECKPOINT_REDIS_URL = os.getenv("CHECKPOINT_REDIS_URL")
+if CHECKPOINTER == "redis" and not CHECKPOINT_REDIS_URL:
+    raise SystemExit("CHECKPOINT_REDIS_URL is missing: add your Redis Cloud URL to .env (see MEMORY3.md).")
+
+# How long an idle thread is kept, in MINUTES (the checkpointer's unit).
+# 10080 minutes = 7 days, the same rule as Memory 2's chats. Use 1440 (1 day) in class.
+CHECKPOINT_TTL_MINUTES = int(os.getenv("CHECKPOINT_TTL_MINUTES", str(7 * 24 * 60)))
